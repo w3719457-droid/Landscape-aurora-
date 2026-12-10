@@ -109,7 +109,7 @@ export default function GameScreen() {
     sound.startMusic();
     const g = new Game(gl, saveRef.current, onEvent, (h) => {
       setHud(h);
-      sound.setEngine(!!h.driving && !g.paused, Math.min(1, h.kmh / 120));
+      sound.setEngine(!!h.driving && !!g.driving?.engineOn && !g.paused, Math.min(1, h.kmh / 120));
       sound.setSiren(g.paused ? 999 : h.sirenNear);
     });
     gameRef.current = g;
@@ -200,6 +200,12 @@ export default function GameScreen() {
         </>
       ) : null}
 
+      {hud && !modal && !dialogue ? (
+        <View style={styles.vitals} pointerEvents="none" testID="player-vitals">
+          <Text style={styles.vitalsText}>HP {Math.round(hud.health)}  ·  ARM {Math.round(hud.armor)}  ·  STA {Math.round(hud.stamina)}</Text>
+          {hud.interaction ? <Text style={styles.interactionText}>{hud.interaction}</Text> : null}
+        </View>
+      ) : null}
       {hud?.driving && !modal && !dialogue ? (
         <View style={styles.speedo} pointerEvents="none" testID="speedometer">
           <Text style={styles.speedNum}>{hud.kmh}</Text>
@@ -288,7 +294,10 @@ const useStyles = makeStyles((c) => ({
   zone: { color: c.muted, fontSize: 10, fontWeight: "700", marginTop: 1 },
   joystick: { position: "absolute" },
   actions: { position: "absolute", bottom: 0, top: 0, width: 320 },
-  speedo: { position: "absolute", bottom: 16, left: 0, right: 0, alignItems: "center" },
+  vitals: { position: "absolute", bottom: 16, left: "38%", alignItems: "center", backgroundColor: c.hud, borderRadius: 10, paddingHorizontal: 10, paddingVertical: 5, borderWidth: 1, borderColor: c.border },
+  vitalsText: { color: c.onHud, fontSize: 11, fontWeight: "900" },
+  interactionText: { color: c.warning, fontSize: 10, fontWeight: "900", marginTop: 2 },
+  speedo: { position: "absolute", bottom: 48, left: 0, right: 0, alignItems: "center" },
   speedNum: { color: c.onHud, fontSize: 34, fontWeight: "900", textShadowColor: "#000", textShadowRadius: 6 },
   speedUnit: { color: c.warning, fontSize: 11, fontWeight: "900", letterSpacing: 2 },
   toast: { position: "absolute", top: 86, alignSelf: "center", flexDirection: "row", gap: 6, alignItems: "center", backgroundColor: c.hudStrong, borderRadius: 14, paddingHorizontal: 14, paddingVertical: 6, borderWidth: 1, borderColor: c.brandSecondary },

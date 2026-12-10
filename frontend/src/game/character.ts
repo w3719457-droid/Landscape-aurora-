@@ -36,6 +36,7 @@ export type Humanoid = {
   elbowL: THREE.Group;
   elbowR: THREE.Group;
   gun: THREE.Group;
+  holster?: THREE.Group;
   rig?: { mixer: THREE.AnimationMixer; actions: Record<string, THREE.AnimationAction>; current: string };
 };
 
@@ -91,6 +92,14 @@ function createRigHuman(look: Look, t: RigTemplate): Humanoid {
       m.material = Array.isArray(m.material) ? m.material.map(recolor) : recolor(m.material);
     }
   });
+  const holster = new THREE.Group();
+  holster.name = "visible-holster-gear";
+  const holsterBody = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.2, 0.07), new THREE.MeshLambertMaterial({ color: "#211b18" }));
+  holsterBody.position.set(-0.16, 0.88, 0.13);
+  const holsterGrip = new THREE.Mesh(new THREE.BoxGeometry(0.045, 0.1, 0.045), new THREE.MeshLambertMaterial({ color: "#343434" }));
+  holsterGrip.position.set(-0.16, 1.02, 0.13);
+  holster.add(holsterBody, holsterGrip);
+  body.add(holster);
   const gun = new THREE.Group();
   gun.visible = false;
   if (wrist) {
@@ -122,6 +131,7 @@ function createRigHuman(look: Look, t: RigTemplate): Humanoid {
     elbowL: dummy(),
     elbowR: dummy(),
     gun,
+    holster,
     rig: { mixer, actions, current: "Idle" },
   };
 }
@@ -208,6 +218,14 @@ export function createHumanoid(look: Look): Humanoid {
   root.add(sh);
 
   const body = group(root, 0, 0, 0);
+  const holster = new THREE.Group();
+  holster.name = "visible-holster-gear";
+  const holsterBody = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.2, 0.07), new THREE.MeshLambertMaterial({ color: "#211b18" }));
+  holsterBody.position.set(-0.19, 0.96, 0.13);
+  const holsterGrip = new THREE.Mesh(new THREE.BoxGeometry(0.045, 0.1, 0.045), new THREE.MeshLambertMaterial({ color: "#343434" }));
+  holsterGrip.position.set(-0.19, 1.1, 0.13);
+  holster.add(holsterBody, holsterGrip);
+  body.add(holster);
 
   // ---- pelvis (hips at y = 0.95) ----
   const pelvis = group(body, 0, 0.95, 0);
@@ -305,6 +323,7 @@ export function createHumanoid(look: Look): Humanoid {
     elbowL: L.elbow,
     elbowR: R.elbow,
     gun,
+    holster,
   };
 }
 

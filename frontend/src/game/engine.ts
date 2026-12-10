@@ -7,6 +7,10 @@ import { createVehicle, CAR_COLORS, Vehicle, VehicleKind } from "./vehicles";
 import { createWeaponModel, createWeaponPickup } from "./weaponModels";
 import { Ammo, defaultAmmo, isGun, START_OWNED, WeaponId, WEAPONS } from "./weapons";
 import { buildWorld, clamp, heightAt, isWater, mulberry32, PLACES, Rect, WorldBuild, zoneName } from "./world";
+import { selectInteraction, type InteractionCandidate } from "./interactions";
+import { canSeeTarget, pursuitUnitTarget } from "./police";
+import { PlayerState, type PlayerStateSave } from "./playerState";
+import { stepVehicleDynamics, toggleVehicleFeature, VehicleFeature } from "./vehicleSystems";
 
 export type SaveData = {
   money: number;
@@ -16,6 +20,7 @@ export type SaveData = {
   z: number;
   weaponIdx: number;
   owned?: WeaponId[];
+  playerState?: PlayerStateSave;
 };
 
 export type Blip = { x: number; z: number };
@@ -45,6 +50,10 @@ export type HudSnapshot = {
   police: Blip[];
   sirenNear: number;
   canEnter: VehicleKind | null;
+  stamina: number;
+  armor: number;
+  interaction: string | null;
+  interior: boolean;
 };
 
 export type GameEvent =
@@ -75,9 +84,12 @@ type NPC = {
   mission: boolean;
   police?: boolean;
   born?: number;
+  callTimer: number;
+  reported: boolean;
 };
 
 type Pickup = { mesh: THREE.Group; x: number; z: number; y: number; value: number; mission: boolean };
+type ArmorPickup = { mesh: THREE.Group; x: number; z: number; readyAt: number };
 type Projectile = { mesh: THREE.Mesh; vel: THREE.Vector3; t: number; contact: boolean; damage: number };
 type Fx = { mesh: THREE.Mesh; t: number; max: number };
 type Tracer = { line: THREE.Line; t: number };
@@ -182,9 +194,14 @@ export class Game {
   };
   vehicles: Vehicle[] = [];
   driving: Vehicle | null = null;
+  vehicleTransition: { vehicle: Vehicle; entering: boolean; time: number; x: number; z: number } | null = null;
+  lastKnownPlayer = { x: 0, z: 0 };
+  searchTime = 0;
   lookIdle = 0;
   owned: Set<WeaponId> = new Set(START_OWNED);
+  playerState: PlayerState;
   weaponPickups: { mesh: THREE.Group; id: WeaponId; x: number; z: number; y: number; t: number }[] = [];
+  armorPickups: ArmorPickup[] = [];
   stepT = 0;
   wanted = 0;
   wantedT = 0;
@@ -322,7 +339,9 @@ export class Game {
 
     // state
     this.ammo = { ...defaultAmmo(), ...(save?.ammo ?? {}) };
-    if (save?.owned) this.owned = new Set(save.owned);
+    this.playerState = new PlayerState(save?.playerState, save?.owned ?? START_OWNED);
+    this.owned = new Set(this.playerState.carriedWeapons);
+    if (this.player.holster) this.player.holster.visible = this.playerState.carriedWeapons.some((id) => id !== "fist");
     this.money = save?.money ?? 500;
     this.missionIdx = save?.missionIdx ?? 0;
     this.weaponIdx = Math.min(save?.weaponIdx ?? 0, WEAPONS.length - 1);
@@ -330,6 +349,7 @@ export class Game {
     const sx = save?.x ?? PLACES.spawn.x;
     const sz = save?.z ?? PLACES.spawn.z;
     this.pos.set(sx, heightAt(sx, sz), sz);
+    this.lastKnownPlayer = { x: sx, z: sz };
     this.camYaw = 0;
 
     // civilians
@@ -338,6 +358,7 @@ export class Game {
     this.setWeapon(this.weaponIdx);
     this.spawnVehicles();
     this.spawnWeaponPickups();
+    this.spawnArmorPickups();
     this.startMission();
   }
 
@@ -375,6 +396,21 @@ export class Game {
     });
   }
 
+  spawnArmorPickups() {
+    const spots = [{ x: PLACES.spawn.x + 8, z: PLACES.spawn.z + 2 }, ...this.world.weaponSpots.slice(0, 4)];
+    for (const p of spots) {
+      const mesh = new THREE.Group();
+      const vest = new THREE.Mesh(new THREE.BoxGeometry(0.62, 0.62, 0.24), new THREE.MeshLambertMaterial({ color: "#238ca8" }));
+      vest.position.y = 0.78;
+      const strap = new THREE.Mesh(new THREE.BoxGeometry(0.68, 0.12, 0.28), new THREE.MeshLambertMaterial({ color: "#d4e6e8" }));
+      strap.position.y = 0.82;
+      mesh.add(vest, strap);
+      mesh.position.set(p.x, heightAt(p.x, p.z), p.z);
+      this.scene.add(mesh);
+      this.armorPickups.push({ mesh, x: p.x, z: p.z, readyAt: 0 });
+    }
+  }
+
   nearestVehicle() {
     let best: Vehicle | null = null;
     let bd = 4;
@@ -389,8 +425,13 @@ export class Game {
   }
 
   toggleVehicle() {
+    if (this.vehicleTransition) return;
     if (this.driving) {
       const v = this.driving;
+      if (Math.abs(v.speed) > 0.8) {
+        this.onEvent({ type: "toast", text: "Stop the vehicle before exiting" });
+        return;
+      }
       const lx = Math.cos(v.yaw);
       const lz = -Math.sin(v.yaw);
       const off = v.kind === "bike" ? 1.1 : 2.3;
@@ -398,23 +439,154 @@ export class Game {
       let z = v.pos.z + lz * off;
       if (isWater(x, z) || this.insideCollider(x, z)) {
         x = v.pos.x - lx * off;
-        z = v.pos.z - lz * off;
+        z = v.pos.z + Math.sin(v.yaw) * off;
       }
-      this.pos.set(x, heightAt(x, z), z);
-      v.speed = 0;
-      this.driving = null;
+      if (v.kind !== "bike") v.doorPivots.frontLeft && (v.doorPivots.frontLeft.rotation.y = -0.82);
+      this.vehicleTransition = { vehicle: v, entering: false, time: 0, x, z };
       this.player.root.visible = true;
+      this.player.root.position.set(x, heightAt(x, z), z);
+      this.player.root.rotation.y = v.yaw;
+      animateHumanoid(this.player, 0, 0, { sit: true });
       this.onEvent({ type: "sfx", id: "door" });
       return;
     }
     const v = this.nearestVehicle();
     if (!v) return;
-    this.driving = v;
+    if (v.speed > 1.4) {
+      this.onEvent({ type: "toast", text: "Wait for the vehicle to stop" });
+      return;
+    }
+    const side = v.mesh.localToWorld(new THREE.Vector3(-1.25, 0, 0));
+    if (isWater(side.x, side.z) || this.insideCollider(side.x, side.z)) return;
+    if (v.kind !== "bike") v.doorPivots.frontLeft && (v.doorPivots.frontLeft.rotation.y = -0.82);
+    this.vehicleTransition = { vehicle: v, entering: true, time: 0, x: side.x, z: side.z };
     this.input.sprint = false;
     this.input.crouch = false;
-    this.player.root.visible = v.kind === "bike";
+    this.player.root.visible = true;
     this.player.gun.visible = false;
     this.onEvent({ type: "sfx", id: "door" });
+  }
+
+  updateVehicleTransition(dt: number) {
+    const t = this.vehicleTransition;
+    if (!t) return;
+    t.time += dt;
+    const v = t.vehicle;
+    if (t.entering) {
+      const seat = v.mesh.localToWorld(v.seat.clone());
+      const k = clamp(t.time / 0.62, 0, 1);
+      this.player.root.position.set(t.x + (seat.x - t.x) * k, heightAt(t.x, t.z) + (seat.y - heightAt(t.x, t.z)) * k, t.z + (seat.z - t.z) * k);
+      this.player.root.rotation.y = v.yaw;
+      animateHumanoid(this.player, 0, 0, { sit: k > 0.6 });
+      if (t.time >= 0.68) {
+        this.driving = v;
+        this.vehicleTransition = null;
+        this.player.root.visible = v.kind === "bike";
+        this.player.gun.visible = false;
+        if (v.doorPivots.frontLeft) v.doorPivots.frontLeft.rotation.y = 0;
+      }
+    } else {
+      this.player.root.position.set(t.x, heightAt(t.x, t.z), t.z);
+      animateHumanoid(this.player, 0, 0, { sit: true });
+      if (t.time >= 0.52) {
+        this.driving = null;
+        this.vehicleTransition = null;
+        this.player.root.visible = true;
+        this.player.gun.visible = this.weapon.id !== "fist";
+        if (v.doorPivots.frontLeft) v.doorPivots.frontLeft.rotation.y = 0;
+        this.onEvent({ type: "sfx", id: "door" });
+      }
+    }
+  }
+
+  currentInteraction(): InteractionCandidate | null {
+    const candidates: InteractionCandidate[] = [];
+    const doorPrompt = !this.driving ? this.world.interior?.promptAt(this.pos.x, this.pos.z) : null;
+    if (doorPrompt) candidates.push({ kind: "door", label: doorPrompt, x: this.pos.x, z: this.pos.z, range: 0.01, priority: 0 });
+    if (this.driving) candidates.push({ kind: "vehicle", label: "EXIT VEHICLE", x: this.pos.x, z: this.pos.z, range: 1, priority: 0 });
+    else {
+      const v = this.nearestVehicle();
+      if (v) {
+        const rear = v.mesh.localToWorld(new THREE.Vector3(0, 0, -2.1));
+        const rearD = Math.hypot(rear.x - this.pos.x, rear.z - this.pos.z);
+        if (v.kind !== "bike" && rearD < 2.8) candidates.push({ kind: "trunk", label: v.trunkOpen ? "STORE / RETRIEVE ITEM" : "OPEN TRUNK", x: rear.x, z: rear.z, range: 2.8, priority: 0 });
+        candidates.push({ kind: "vehicle", label: `ENTER ${v.kind.toUpperCase()}`, x: v.pos.x, z: v.pos.z, range: 4, priority: 2 });
+      }
+      let closest: NPC | null = null;
+      let distance = 2.8;
+      for (const n of this.npcs) if (n.kind === "civ" && n.deadT === null) {
+        const d = n.pos.distanceTo(this.pos);
+        if (d < distance) { closest = n; distance = d; }
+      }
+      if (closest) candidates.push({ kind: "npc", label: "TALK TO CIVILIAN", x: closest.pos.x, z: closest.pos.z, range: 2.8, priority: 4 });
+    }
+    return selectInteraction(this.pos.x, this.pos.z, candidates);
+  }
+
+  handleInteraction() {
+    const action = this.currentInteraction();
+    if (!action) return;
+    if (action.kind === "door") {
+      this.world.interior?.interact(this.pos.x, this.pos.z);
+      return;
+    }
+    if (action.kind === "vehicle") { this.toggleVehicle(); return; }
+    if (action.kind === "trunk") {
+      const v = this.nearestVehicle();
+      if (!v) return;
+      if (!v.trunkOpen) {
+        toggleVehicleFeature(v, "trunk");
+        if (v.trunkPivot) v.trunkPivot.rotation.x = 0.85;
+        this.onEvent({ type: "toast", text: this.playerState.trunkWeapons.length ? "Trunk open — interact again to retrieve" : "Trunk open — interact again to store current weapon" });
+      } else {
+        let moved = false;
+        if (this.playerState.carriedWeapons.includes(this.weapon.id) && this.weapon.id !== "fist") {
+          moved = this.playerState.storeWeapon(this.weapon.id);
+          if (moved) {
+            this.owned = new Set(this.playerState.carriedWeapons);
+            if (this.player.holster) this.player.holster.visible = this.owned.size > 1;
+            this.setWeapon(0);
+          }
+        }
+        if (!moved) {
+          const got = this.playerState.retrieveWeapon();
+          if (got) {
+            this.owned = new Set(this.playerState.carriedWeapons);
+            if (this.player.holster) this.player.holster.visible = this.owned.size > 1;
+            const idx = WEAPONS.findIndex((w) => w.id === got);
+            if (idx >= 0) this.setWeapon(idx);
+            moved = true;
+          }
+        }
+        toggleVehicleFeature(v, "trunk");
+        if (v.trunkPivot) v.trunkPivot.rotation.x = 0;
+        this.onEvent({ type: "toast", text: moved ? "Item moved between carry slots and trunk" : "No storable item or available carry slot" });
+      }
+      return;
+    }
+    if (action.kind === "npc") {
+      this.paused = true;
+      this.onEvent({ type: "dialogue", title: "PASSERBY", lines: [{ speaker: "Resident", text: this.rand() < 0.5 ? "Sorry, I can't help with that." : "Keep moving. I don't want trouble." }] });
+    }
+  }
+
+  toggleVehicleControl(feature: VehicleFeature) {
+    const v = this.driving;
+    if (!v) return;
+    if (feature === "engine" && Math.abs(v.speed) > 0.4) {
+      this.onEvent({ type: "toast", text: "Stop before switching the engine" });
+      return;
+    }
+    const state = toggleVehicleFeature(v, feature);
+    if (feature === "headlights" || feature === "high-beams") {
+      v.frontLights.forEach((light) => {
+        light.visible = v.headlightsOn;
+        light.intensity = v.highBeamsOn ? 5.2 : 2.4;
+      });
+    }
+    if (feature === "trunk" && v.trunkPivot) v.trunkPivot.rotation.x = v.trunkOpen ? 0.85 : 0;
+    if (feature === "hood" && v.hoodPivot) v.hoodPivot.rotation.x = v.hoodOpen ? -0.82 : 0;
+    this.onEvent({ type: "toast", text: feature === "radio" ? `Radio station ${Number(state) + 1}` : `${feature.replace("-", " ")} ${String(state ? "on" : "off")}` });
   }
 
   updateDriving(dt: number) {
@@ -422,18 +594,11 @@ export class Game {
     const inp = this.input;
     const thr = inp.moveY;
     const steer = inp.moveX;
-    if (thr > 0.05) v.speed += (v.speed < 0 ? v.brake : v.accel) * thr * dt;
-    else if (thr < -0.05) v.speed -= (v.speed > 0.5 ? v.brake : v.accel * 0.6) * -thr * dt;
-    else {
-      v.speed *= Math.exp(-dt * 0.7);
-      if (Math.abs(v.speed) < 0.2) v.speed = 0;
-    }
-    v.speed = clamp(v.speed, -10, v.max);
-    v.yaw -= steer * v.turn * dt * clamp(v.speed / 8, -1, 1);
-    const fx = Math.sin(v.yaw);
-    const fz = Math.cos(v.yaw);
-    const nx = v.pos.x + fx * v.speed * dt;
-    const nz = v.pos.z + fz * v.speed * dt;
+    const dynamics = stepVehicleDynamics(v, thr, steer, dt);
+    const fx = dynamics.fx;
+    const fz = dynamics.fz;
+    const nx = v.pos.x + v.velocityX * dt;
+    const nz = v.pos.z + v.velocityZ * dt;
     if (isWater(nx, nz)) v.speed = 0;
     else {
       v.pos.x = nx;
@@ -442,15 +607,26 @@ export class Game {
       const bz = v.pos.z;
       this.resolve(v.pos, v.radius);
       if (Math.hypot(v.pos.x - bx, v.pos.z - bz) > 0.02) {
-        if (Math.abs(v.speed) > 8) this.onEvent({ type: "sfx", id: "crash" });
+        const impactSpeed = Math.abs(v.speed);
+        if (impactSpeed > 8) this.onEvent({ type: "sfx", id: "crash" });
+        v.durability = Math.max(0, v.durability - impactSpeed * 0.9);
+        if (impactSpeed > 16 && this.rand() < 0.22) {
+          const candidates = [v.doorPivots.frontLeft, v.doorPivots.frontRight, v.hoodPivot, v.trunkPivot].filter(Boolean) as THREE.Group[];
+          const part = candidates.find((p) => !v.detachedParts.has(p.name));
+          if (part) {
+            v.detachedParts.add(part.name);
+            this.scene.attach(part);
+            this.onEvent({ type: "toast", text: `${part.name.replace("-", " ")} detached after impact` });
+          }
+        }
         v.speed *= 0.5;
       }
     }
     v.pos.y = heightAt(v.pos.x, v.pos.z);
     const hf = heightAt(v.pos.x + fx * 1.5, v.pos.z + fz * 1.5);
     const hb = heightAt(v.pos.x - fx * 1.5, v.pos.z - fz * 1.5);
-    const roll = v.kind === "bike" ? steer * 0.35 * clamp(v.speed / 10, -1, 1) : 0;
-    v.mesh.rotation.set(-Math.atan2(hf - hb, 3), v.yaw, roll, "YXZ");
+    const roll = v.kind === "bike" ? steer * 0.35 * clamp(v.speed / 10, -1, 1) : v.bodyRoll;
+    v.mesh.rotation.set(v.bodyPitch - Math.atan2(hf - hb, 3), v.yaw, roll, "YXZ");
     v.mesh.position.copy(v.pos);
     for (const w of v.wheels) w.rotation.x += (v.speed * dt) / 0.36;
     for (const n of this.npcs) {
@@ -477,6 +653,27 @@ export class Game {
     if (this.dead) return;
     this.wanted = Math.min(5, this.wanted + n);
     this.wantedT = 0;
+    this.lastKnownPlayer = { x: this.pos.x, z: this.pos.z };
+  }
+
+  reportCrime(x: number, z: number) {
+    let witnessed = false;
+    for (const n of this.npcs) {
+      if (n.kind !== "civ" || n.deadT !== null || Math.hypot(n.pos.x - x, n.pos.z - z) > 65) continue;
+      if (!canSeeTarget(n.pos, n.yaw, { x, z }, this.colliders, 68, Math.PI * 0.72)) continue;
+      n.callTimer = Math.max(n.callTimer, 2.5 + this.rand() * 2.5);
+      n.reported = false;
+      n.flee = Math.max(n.flee, 5.5);
+      n.yaw = Math.atan2(x - n.pos.x, z - n.pos.z);
+      witnessed = true;
+    }
+    if (!witnessed && this.wanted === 0) this.addWanted(1);
+    return witnessed;
+  }
+
+  policeCanSeePlayer() {
+    return this.policeCars.some((pc) => pc.v.pos.distanceTo(this.pos) < 90 && canSeeTarget(pc.v.pos, pc.v.yaw, this.pos, this.colliders, 90, Math.PI / 2.8)) ||
+      this.npcs.some((n) => n.police && n.deadT === null && n.pos.distanceTo(this.pos) < 45 && canSeeTarget(n.pos, n.yaw, this.pos, this.colliders, 45, Math.PI / 3));
   }
 
   clearPolice(all: boolean) {
@@ -538,8 +735,12 @@ export class Game {
         v.siren.blue.visible = !on || !flash;
       }
       if (pc.deployed || v === this.driving || this.wanted === 0) continue;
-      const dx = this.pos.x - v.pos.x;
-      const dz = this.pos.z - v.pos.z;
+      const seesPlayer = canSeeTarget(v.pos, v.yaw, this.pos, this.colliders, 90, Math.PI / 2.8);
+      if (seesPlayer) this.lastKnownPlayer = { x: this.pos.x, z: this.pos.z };
+      const targetX = seesPlayer ? this.pos.x : this.lastKnownPlayer.x;
+      const targetZ = seesPlayer ? this.pos.z : this.lastKnownPlayer.z;
+      const dx = targetX - v.pos.x;
+      const dz = targetZ - v.pos.z;
       const dist = Math.hypot(dx, dz);
       let diff = Math.atan2(dx, dz) - v.yaw;
       while (diff > Math.PI) diff -= Math.PI * 2;
@@ -569,17 +770,17 @@ export class Game {
       }
     }
     if (this.wanted > 0) {
-      const seen =
-        this.npcs.some((n) => n.police && n.deadT === null && n.pos.distanceTo(this.pos) < 55) ||
-        this.policeCars.some((pc) => pc.v.pos.distanceTo(this.pos) < 55);
-      if (seen) this.wantedT = 0;
-      else this.wantedT += dt;
+      const seen = this.policeCanSeePlayer();
+      if (seen) {
+        this.lastKnownPlayer = { x: this.pos.x, z: this.pos.z };
+        this.wantedT = 0;
+      } else this.wantedT += dt;
       if (this.wantedT > 20) {
         this.wanted = 0;
         this.onEvent({ type: "toast", text: "You lost the police" });
       }
       this.policeSpawnT -= dt;
-      const want = Math.min(4, this.wanted + (this.wanted >= 3 ? 1 : 0));
+      const want = pursuitUnitTarget(this.wanted);
       const active = this.policeCars.filter((pc) => !pc.deployed).length + Math.ceil(this.npcs.filter((n) => n.police && n.deadT === null).length / 2);
       if (this.policeSpawnT <= 0 && active < want) {
         this.policeSpawnT = 7;
@@ -710,6 +911,8 @@ export class Game {
       aggro: false,
       flee: 0,
       mission,
+      callTimer: 0,
+      reported: false,
     };
     this.npcs.push(npc);
     return npc;
@@ -852,7 +1055,7 @@ export class Game {
   // ---------------- physics helpers ----------------
   insideCollider(x: number, z: number) {
     for (const c of this.colliders) if (x > c.minX && x < c.maxX && z > c.minZ && z < c.maxZ) return true;
-    return false;
+    return !!this.world.interior?.isDoorBlocking(x, z, 0);
   }
 
   resolve(p: THREE.Vector3, r: number) {
@@ -877,6 +1080,7 @@ export class Game {
         else p.z = c.maxZ + r;
       }
     }
+    this.world.interior?.resolveDoor(p, r);
   }
 
   moveEntity(p: THREE.Vector3, dx: number, dz: number, r: number) {
@@ -904,6 +1108,7 @@ export class Game {
 
   hurtPlayer(d: number) {
     if (this.dead) return;
+    d = this.playerState.absorbDamage(d);
     this.health -= d;
     this.lastHurt = this.clock;
     this.onEvent({ type: "hurt" });
@@ -920,12 +1125,15 @@ export class Game {
     if (n.deadT !== null) return;
     n.health -= d;
     n.aggro = true;
-    if (n.kind === "civ") n.flee = 8;
+    if (n.kind === "civ") {
+      n.flee = 8;
+      this.reportCrime(n.pos.x, n.pos.z);
+    }
     if (push) this.moveEntity(n.pos, push.x, push.z, 0.4);
     if (n.police && !this.dead) this.addWanted(this.wanted === 0 ? 2 : 0);
     if (n.health <= 0) {
       n.deadT = 0;
-      if (n.kind === "civ" || n.police) this.addWanted(1);
+      if (n.police) this.addWanted(1);
       if (n.kind === "enemy") {
         if (n.mission) this.missionKills++;
         this.addPickup(n.pos.x + 0.5, n.pos.z, 100, false);
@@ -1022,7 +1230,7 @@ export class Game {
         if (best) this.damageNPC(best, w.damage, d.clone().setY(0).multiplyScalar(0.3));
       }
       this.scareCivilians(this.pos.x, this.pos.z);
-      if (this.wanted === 0 && this.npcs.some((n) => n.kind === "civ" && n.deadT === null && n.pos.distanceTo(this.pos) < 35)) this.addWanted(1);
+      if (this.wanted === 0) this.reportCrime(this.pos.x, this.pos.z);
       this.onEvent({ type: "sfx", id: w.id === "shotgun" || w.id === "sniper" ? "shot_heavy" : w.id === "pistol" ? "shot_pistol" : "shot_auto" });
     }
     if (a.clip <= 0 && a.reserve > 0) this.reloadT = 1.3;
@@ -1056,6 +1264,7 @@ export class Game {
       z: this.pos.z,
       weaponIdx: this.weaponIdx,
       owned: [...this.owned],
+      playerState: this.playerState.save(),
     };
   }
 
@@ -1084,7 +1293,11 @@ export class Game {
     }
     if (inp.action) {
       inp.action = false;
-      this.toggleVehicle();
+      this.handleInteraction();
+    }
+    if (this.vehicleTransition) {
+      this.updateVehicleTransition(dt);
+      return;
     }
     if (this.driving) {
       this.updateDriving(dt);
@@ -1099,7 +1312,8 @@ export class Game {
       dx /= dl;
       dz /= dl;
     }
-    const base = inp.crouch ? 2.2 : inp.sprint && !aiming ? 9.5 : inp.sprint ? 6.5 : 5;
+    const staminaScale = this.playerState.updateStamina(dt, inp.sprint, mag > 0.01);
+    const base = inp.crouch ? 2.2 : inp.sprint && !aiming ? 9.5 * staminaScale : inp.sprint ? 6.5 * staminaScale : 5;
     const sp = base * mag;
     this.speed = sp;
     this.moveEntity(this.pos, dx * sp * dt, dz * sp * dt, 0.4);
@@ -1201,6 +1415,18 @@ export class Game {
 
   updateCamera(dt: number) {
     const drv = this.driving;
+    if (drv?.firstPerson) {
+      const cockpit = drv.mesh.localToWorld(new THREE.Vector3(-0.43, 1.18, -0.05));
+      const look = drv.mesh.localToWorld(new THREE.Vector3(-0.43, 1.13, 14));
+      this.camera.position.lerp(cockpit, 1 - Math.exp(-dt * 14));
+      this.camera.lookAt(look);
+      const fov = 68;
+      if (Math.abs(this.camera.fov - fov) > 0.1) {
+        this.camera.fov += (fov - this.camera.fov) * Math.min(1, dt * 8);
+        this.camera.updateProjectionMatrix();
+      }
+      return;
+    }
     const aiming = isGun(this.weapon) && !drv;
     const scope = this.weapon.id === "sniper" && aiming;
     const dist = drv ? (drv.kind === "bike" ? 6 : 8.5) : aiming ? 4.2 : 5.6;
@@ -1237,6 +1463,14 @@ export class Game {
 
   updateNPCs(dt: number) {
     for (const n of [...this.npcs]) {
+      if (n.callTimer > 0) {
+        n.callTimer = Math.max(0, n.callTimer - dt);
+        if (n.callTimer === 0 && !n.reported) {
+          n.reported = true;
+          this.addWanted(1);
+          this.onEvent({ type: "toast", text: "A witness called the police" });
+        }
+      }
       if (n.deadT !== null) {
         n.deadT += dt;
         animateHumanoid(n.h, 0, 0, { dead: n.deadT });
@@ -1260,7 +1494,8 @@ export class Game {
           n.aggro = true;
           n.yaw = angleLerp(n.yaw, Math.atan2(ox, oz), 1 - Math.exp(-dt * 8));
           n.attackCd -= dt;
-          if (n.hasGun && dist < 24 && dist > 4) {
+          const seesPlayer = !n.police || canSeeTarget(n.pos, n.yaw, this.pos, this.colliders, 36, Math.PI / 3);
+          if (n.hasGun && dist < 24 && dist > 4 && seesPlayer) {
             aiming = true;
             if (n.attackCd <= 0) {
               n.attackCd = 1.4 + this.rand();
@@ -1304,7 +1539,8 @@ export class Game {
           const gz = n.goal.z - n.pos.z;
           const gd = Math.hypot(gx, gz);
           if (gd < 1.2) {
-            const pts = this.world.roadPoints.filter((p) => Math.hypot(p.x - n.pos.x, p.z - n.pos.z) < 55 && Math.hypot(p.x - n.pos.x, p.z - n.pos.z) > 5);
+            // Civilians cycle between nearby road waypoints, keeping routines local to their home district.
+            const pts = this.world.roadPoints.filter((p) => Math.hypot(p.x - n.home.x, p.z - n.home.z) < 70 && Math.hypot(p.x - n.pos.x, p.z - n.pos.z) > 5);
             n.goal = pts[Math.floor(this.rand() * pts.length)] ?? n.home;
           } else {
             mvx = gx / gd;
@@ -1352,12 +1588,31 @@ export class Game {
       if (!this.dead && !this.driving && Math.hypot(wp.x - this.pos.x, wp.z - this.pos.z) < 1.8) {
         const w = WEAPONS.find((x) => x.id === wp.id)!;
         const isNew = !this.owned.has(wp.id);
-        this.owned.add(wp.id);
+        if (isNew && !this.playerState.addWeapon(wp.id)) {
+          this.onEvent({ type: "toast", text: "Carry capacity full — use a vehicle trunk" });
+          wp.t = 2;
+          continue;
+        }
+        this.owned = new Set(this.playerState.carriedWeapons);
+        if (this.player.holster) this.player.holster.visible = this.owned.size > 1;
         this.ammo[wp.id].reserve += w.id === "grenade" ? 5 : w.clip * 2;
         if (isNew && this.ammo[wp.id].clip === 0) this.ammo[wp.id].clip = w.clip;
         wp.t = 60;
         wp.mesh.visible = false;
         this.onEvent({ type: "toast", text: isNew ? `New weapon: ${w.name}` : `${w.name} ammo +` });
+        this.onEvent({ type: "sfx", id: "pickup" });
+      }
+    }
+    for (const pickup of this.armorPickups) {
+      const available = this.clock >= pickup.readyAt;
+      pickup.mesh.visible = available;
+      if (!available) continue;
+      pickup.mesh.rotation.y += dt * 0.7;
+      pickup.mesh.position.y = heightAt(pickup.x, pickup.z) + 0.08 + Math.sin(this.clock * 2) * 0.08;
+      if (!this.dead && Math.hypot(pickup.x - this.pos.x, pickup.z - this.pos.z) < 1.8) {
+        this.playerState.addArmor(40);
+        pickup.readyAt = this.clock + 90;
+        this.onEvent({ type: "toast", text: "Body armor +40" });
         this.onEvent({ type: "sfx", id: "pickup" });
       }
     }
@@ -1430,6 +1685,10 @@ export class Game {
       driving: this.driving?.kind ?? null,
       kmh: Math.round(this.speed * 3.6),
       canEnter: this.driving ? null : this.nearestVehicle()?.kind ?? null,
+      stamina: this.playerState.stamina,
+      armor: this.playerState.armor,
+      interaction: this.currentInteraction()?.label ?? null,
+      interior: !!this.world.interior?.isInside(this.pos.x, this.pos.z),
     });
   }
 
@@ -1448,6 +1707,12 @@ export class Game {
     setAnimDt(this.paused ? 0 : dt);
     if (!this.paused) {
       this.clock += dt;
+      this.world.interior?.update(dt, this.pos.x, this.pos.z);
+      const hazardFlash = Math.floor(this.clock * 2.2) % 2 === 0;
+      for (const v of this.vehicles) {
+        v.frontLights.forEach((light) => { light.visible = v.headlightsOn; light.intensity = v.highBeamsOn ? 5.2 : 2.4; });
+        v.rearLights.forEach((light) => { light.visible = v.hazardsOn ? hazardFlash : Math.abs(v.speed) > 1; });
+      }
       this.updatePlayer(dt);
       this.updateNPCs(dt);
       this.updatePolice(dt);

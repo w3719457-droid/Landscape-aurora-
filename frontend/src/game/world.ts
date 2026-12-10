@@ -1,4 +1,5 @@
 import * as THREE from "three";
+import { InteriorSystem } from "./interiors";
 
 import {
   CITIES,
@@ -165,6 +166,7 @@ export type WorldBuild = {
   parkingSpots: { x: number; z: number; yaw: number }[];
   weaponSpots: { x: number; z: number }[];
   sky: THREE.Mesh;
+  interior: InteriorSystem | null;
 };
 
 function inCity(x: number, z: number, pad = 0) {
@@ -184,6 +186,7 @@ export function buildWorld(scene: THREE.Scene): WorldBuild {
   const roadPoints: { x: number; z: number }[] = [];
   const parkingSpots: { x: number; z: number; yaw: number }[] = [];
   const weaponSpots: { x: number; z: number }[] = [];
+  let interior: InteriorSystem | null = null;
   const lit = new THREE.MeshLambertMaterial({ vertexColors: true });
   const glow = new THREE.MeshBasicMaterial({ vertexColors: true });
   const roadMat = new THREE.MeshLambertMaterial({ vertexColors: true, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -4 });
@@ -393,10 +396,9 @@ export function buildWorld(scene: THREE.Scene): WorldBuild {
         }
         if (city.id === "aurora" && ix === 0 && iz === city.n - 1) {
           // Uncle Ravi's garage
-          box(cb, X, 3.2, Z - 4, 26, 7, 20, "#b5651d");
-          box(cb, X, 3.2, Z + 6.2, 10, 5, 0.4, "#2b2b2b");
+          interior = new InteriorSystem(scene, X, 3.2, Z + 6.2);
+          for (const r of interior.colliders) colliders.push(r);
           box(cg, X, 10.5, Z + 6.3, 14, 1.2, 0.3, "#ff3fa4");
-          collide(X, Z - 4, 26, 20);
           mapBuildings.push({ minX: X - 13, maxX: X + 13, minZ: Z - 14, maxZ: Z + 6, color: "#e0892e" });
           continue;
         }
@@ -596,5 +598,5 @@ export function buildWorld(scene: THREE.Scene): WorldBuild {
   inst(rockGeo, spots.rock);
 
   scene.add(misc.mesh(lit), miscGlow.mesh(glow), roads.mesh(roadMat));
-  return { colliders, mapBuildings, roadPoints, parkingSpots, weaponSpots, sky };
+  return { colliders, mapBuildings, roadPoints, parkingSpots, weaponSpots, sky, interior };
 }
