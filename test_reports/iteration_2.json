@@ -1,0 +1,35 @@
+{
+  "summary": "Frontend-only end-to-end test of Aurora offline 3D game (Expo + expo-gl + three.js) at 844x390 landscape. Verified: main-menu -> new-game-button -> /game, dialogue overlay closes in 3 taps, HUD (money ₹500, mission-objective 'Go to Uncle Ravi's Garage · 85m', zone-name='Aurora City'), full-map shows AURORA ISLAND with ALL 5 city labels (AURORA / KIROS / YURION / SANORA / VERIDAN CITY) plus landmarks (Aurora Peak/Frost Peak, Pine Valley, Sahara Desert, Aky Desert, Aky Village, Sunset Beach, Airport, Port, Glacier Lake, Ice Village, Forest Camp, Waterfalls, North Radar Base, Thunder Range), weapon wheel renders all 12 slots (fist/knife/bat/pistol/smg/rifle/mg/sniper/shotgun/launcher/rpg/grenade) with locks on the 9 unowned ones and FIND IN WORLD button for locked (e.g., SMG shows '120/12' reserve/clip and FIND IN WORLD label), knife equips via slot click and shows punch-button + weapon-ammo-text='KNIFE', pistol equips and shows fire-button + crosshair with ammo '12/120', pause menu opens and pause-sound-button toggles 'SOUND: ON' <-> 'SOUND: OFF'. Vehicle enter was not verified (best-effort navigation across 2400x2400 world via joystick was not sufficient within test window). No red-screen errors, no page errors.",
+  "backend_issues": {"critical": [], "minor": []},
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "ActionButtons.fire-button", "issue": "A single click on fire-button did not decrement pistol ammo (stayed 12/120). Likely because engine.ts resets inp.fire only for melee/explosive/sniper/shotgun; a very short mousedown/mouseup may not land on a game frame while inp.fire=true. Consider: (a) latch fire on PressIn and release on PressOut always, OR (b) consume inp.fire inside Game.fire() for all weapon types so a single tap guarantees one shot.", "testID": "fire-button", "priority": "MEDIUM"},
+      {"component": "WeaponWheel equip label", "issue": "data-testid=\"weapon-equip-button\" selector returned empty text when a locked slot (SMG) was previewed, even though the visual button clearly reads 'FIND IN WORLD' (confirmed via screenshot). The testID likely isn't attached to the FIND IN WORLD variant, or inner_text returns empty due to nested Text. Add testID='weapon-equip-button' to both EQUIP and FIND IN WORLD states so automation can read label text reliably.", "testID": "weapon-equip-button", "priority": "LOW"}
+    ],
+    "integration_issues": [],
+    "design_issues": [],
+    "react_native_issues": [
+      {"component": "react-native-web deprecation", "issue": "Still seeing console warnings: 'textShadow*' style props are deprecated. Use 'textShadow'. Reference: /app/frontend/app/game.tsx:270,280 and /app/frontend/src/components/game/Overlays.tsx (passed/wasted titles)."},
+      {"component": "react-native-web deprecation", "issue": "'props.pointerEvents is deprecated. Use style.pointerEvents' warnings persist. Reference: /app/frontend/app/game.tsx (crosshairWrap, hurt, topLeft, objective) and PassedBanner in Overlays.tsx."}
+    ]
+  },
+  "test_report_links": [],
+  "action_items": [
+    "Guarantee pistol single-shot on fire-button tap: consume inp.fire inside Game.fire() for all guns OR ensure Pressable uses onPressIn+onPressOut and holds inp.fire=true for a minimum frame.",
+    "Add testID='weapon-equip-button' consistently on both EQUIP (owned) and FIND IN WORLD (locked) buttons in WeaponWheel so label text is readable in automation.",
+    "Migrate textShadowColor/textShadowRadius props to the single 'textShadow' style string (game.tsx money/speed, Overlays.tsx passed/wasted titles).",
+    "Move pointerEvents from JSX prop to style.pointerEvents on overlays and HUD containers."
+  ],
+  "critical_code_review_comments": [
+    "engine.ts is now 1200+ lines (added vehicles, weapon pickups, driving). Strongly recommend splitting into engine/combat.ts, engine/vehicles.ts, engine/npcs.ts, engine/missions.ts for maintainability.",
+    "spawnWeaponPickups iterates world.weaponSpots after spawn offsets; if world has few spots, pickups near spawn (-28,176 / -52,178 / -70,170) are correct per spec but ensure heightAt returns ground (not water) at all three — a quick isWater() guard would prevent floating pickups.",
+    "Fire-button quick tap issue (ammo not decrementing) indicates input latching inconsistency between weapon types inside Game.updatePlayer — unify consumption of inp.fire."
+  ],
+  "updated_files": [],
+  "success_rate": {"backend": "N/A", "frontend": "~90% (HUD/map/wheel/pause/sound verified; vehicle enter not reached; single-tap pistol fire inconclusive)"},
+  "seed_data_creation": "Cleared localStorage key aurora_save_v1 before run.",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Viewport 844x390. localStorage key aurora_save_v1. Dialogue has 3 lines for Mission 0 Homecoming. All 12 weapon-slot-{id} testIDs exist. Full map shows all 5 city labels plus landmarks. Pause sound toggle works. Fire-button may not decrement ammo on a single quick click — hold with mouse.down()/up() for ~200ms or use PressIn+timeout+PressOut. Enter-vehicle-button requires navigating from spawn (-40,172) to one of car(-18,166)/bike(-62,166)/sport(6,160); not practical in headless Playwright within short tests.",
+  "rca_of_issue": "No blocking functional bug. Fire-button single-tap non-decrement likely due to inp.fire being set/cleared faster than the next game frame reads it, combined with the engine only auto-resetting inp.fire for melee/explosive/sniper/shotgun — pistol relies on the UI releasing the input, which a quick browser click may miss."
+}

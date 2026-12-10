@@ -1,0 +1,32 @@
+{
+  "summary": "Full frontend playthrough of the Aurora offline 3D game in 844x390 landscape viewport via Playwright. All critical flows verified: main menu (continue correctly hidden initially), controls panel open/close, New Game navigation to /game, WebGL (expo-gl + three.js) context creation, HOMECOMING mission dialogue (3 lines, Narrator starts), HUD (money ₹500, mission title/objective with distance, zone, minimap, joystick, action buttons), joystick drag mutates player position (88m→83m objective distance), weapon wheel opens with weapon-slot-pistol, selecting pistol closes wheel and spawns fire-button + crosshair with ammo 12/120 which decrements to 11/120 on fire, journal/full-map/pause overlays with proper close buttons, save-and-quit returns to menu with Continue button showing 'Homecoming · ₹500' confirming local save (aurora_save_v1) persists correctly. No red screens, no runtime pageerrors, no API calls needed (fully offline).",
+  "backend_issues": {"critical": [], "minor": []},
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [],
+    "design_issues": [],
+    "react_native_issues": [
+      {"component": "react-native-web deprecation", "issue": "Console warning: 'textShadow*' style props are deprecated. Use 'textShadow'. Likely in Overlays.tsx (passedTitle/passedSub/wastedText) and game.tsx (money/objective). Reference: /app/frontend/src/components/game/Overlays.tsx:162-165, /app/frontend/app/game.tsx:237"},
+      {"component": "react-native-web deprecation", "issue": "Console warning: 'props.pointerEvents is deprecated. Use style.pointerEvents'. Several components pass pointerEvents as a prop (e.g., game.tsx crosshairWrap, topLeft, objective, hurt, PassedBanner). Reference: /app/frontend/app/game.tsx:115,122,127,150; /app/frontend/src/components/game/Overlays.tsx:38"},
+      {"component": "testID duplication", "issue": "Playwright strict-mode found 2 elements with data-testid='main-menu' on root route. Likely due to Expo Router/html.tsx wrapping or an outer _layout container also bearing the testID. Not functional, but blocks strict selectors. Reference: /app/frontend/app/index.tsx:31, /app/frontend/app/_layout.tsx, /app/frontend/app/+html.tsx"}
+    ]
+  },
+  "test_report_links": [],
+  "action_items": [
+    "Replace textShadow* individual props with a single textShadow string style to silence RN-web deprecation (Overlays.tsx passedTitle/passedSub/wastedText; game.tsx money).",
+    "Move pointerEvents from JSX prop to style.pointerEvents on affected View components (game.tsx crosshairWrap/hurt/topLeft/objective, Overlays.tsx PassedBanner).",
+    "Investigate duplicate data-testid='main-menu' nodes; ensure the testID is applied to a single element only (check _layout.tsx and +html.tsx)."
+  ],
+  "critical_code_review_comments": [
+    "engine.ts is ~1000 lines — consider splitting (combat, NPCs, missions, world update) into submodules for maintainability.",
+    "WeaponWheel.tsx reorders ammo display vs ActionButtons.tsx: slot shows 'reserve/clip' while HUD shows 'clip/reserve'. Confirm intent to avoid player confusion. Reference: WeaponWheel.tsx:72 vs ActionButtons.tsx:31.",
+    "game.tsx handles pause/wheel/map/journal timeScale/pause mutation imperatively inside setModal — fine, but a race exists where dialogueRef.current could pause when wheel is used mid-dialogue; acceptable since dialogue blocks wheel UI."
+  ],
+  "updated_files": [],
+  "success_rate": {"backend": "N/A", "frontend": "100%"},
+  "seed_data_creation": "Cleared localStorage key aurora_save_v1 before test; verified save written back on quit.",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Game is fully offline (localStorage key aurora_save_v1). Use viewport 844x390. WebGL + three.js render loop initializes quickly so [data-testid=game-loading] overlay is often gone before Playwright can observe it (not a bug). Dialogue has exactly 3 lines for mission 0 (HOMECOMING). Joystick is a drag surface at bottom-left (testID=joystick-zone); drag upward with mouse to move player. Weapon wheel ammo text format differs between HUD (clip/reserve) and wheel slot (reserve/clip).",
+  "rca_of_issue": "No functional bugs. Minor RN-web deprecation warnings are cosmetic. Duplicate main-menu testID is a selector concern only."
+}

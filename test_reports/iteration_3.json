@@ -1,0 +1,36 @@
+{
+  "summary": "Frontend-only test of police/wanted feature at 844x390 via Playwright (dev hook window.__game, timeScale raised to speed headless clock). ALL requested flows PASS: loading screen 'Building the Aurora Universe...' shown, no red screen/page errors while models load; addWanted(2) -> wanted-stars shows 2 filled + 3 outline stars; police car (user GLB, vertex-coloured, renders correctly with red/blue siren bar) spawns ~130-140m away and closes in (139.5 -> 98m, then 17m), stops <22m and deploys 2 SWAT officers who shoot (player HP 100 -> 45); a 2nd car spawns for 2 stars; police blip shown on minimap; wanted clears after wantedT>20 unseen with toast 'You lost the police' and stars disappear; parked police car at (30,166): enter-vehicle-button appears at (30,169), entering shows exit-vehicle-button + speedometer (driving.kind='police'), exit returns to foot; respawn() sets wanted 0, removes all spawned police cars/officers, parked police car kept. Regression: weapon wheel opens, pistol slot equips -> fire-button + '12/120' visible; pause menu opens (paused=true) and resume works (paused=false).",
+  "backend_issues": {"critical": [], "minor": []},
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "game (police)", "issues": [
+        "In remote areas with no road/parking points within 70-170m (e.g. teleport to -600,-600) spawnPoliceCar() finds no candidate and returns, so no police ever come and wanted simply times out after 20s. Consider a fallback spawn point (any land point at 70-170m).",
+        "Parked police car at (30,166) is added via spawnVehicles() but not to policeCars, so its siren lights never flash (both always on), even when the player drives it while wanted. Minor/cosmetic."
+      ]}
+    ],
+    "react_native_issues": [
+      {"component": "textShadow style props", "issue": "RN-web warning: '\"textShadow*\" style props are deprecated. Use \"textShadow\"'. Reference: HUD text styles in /app/frontend/app/game.tsx / src/components/game/*"},
+      {"component": "pointerEvents prop", "issue": "RN-web warning: 'props.pointerEvents is deprecated. Use style.pointerEvents'. Reference: /app/frontend/app/game.tsx:136,204,210 (pointerEvents=\"none\")"}
+    ]
+  },
+  "test_report_links": [".screenshots/wanted.jpg", ".screenshots/deployed.jpg", ".screenshots/near_police.jpg", ".screenshots/in_police.jpg"],
+  "action_items": [
+    "Optional: add fallback police spawn when no road points are within 70-170m of the player (remote/off-road areas).",
+    "Optional: flash siren on the parked/stolen police car too (or register it in a siren list).",
+    "Move pointerEvents to style.pointerEvents and replace textShadowOffset/Radius/Color with textShadow on web to silence deprecation warnings.",
+    "engine.ts is 1394 lines - consider splitting police/NPC/vehicle logic into separate modules."
+  ],
+  "critical_code_review_comments": [
+    "engine.ts >700 lines (1394) - split into police.ts / npc.ts etc.",
+    "updatePolice: wanted timer counts from the moment stars are added even while the car is still >55m away; works at current speeds (car arrives in ~5s) but a slow/stuck car far away could let wanted expire before police arrive.",
+    "No deprecated expo packages: expo-audio is used for siren (no expo-av)."
+  ],
+  "updated_files": [],
+  "success_rate": {"backend": "N/A", "frontend": "100%"},
+  "seed_data_creation": "None",
+  "retest_needed": false,
+  "should_main_agent_self_test": false,
+  "context_for_next_testing_agent": "Use window.__game (dev) hooks: addWanted(n), policeCars, npcs.filter(n=>n.police), respawn(), pos.set(x,y,z), timeScale (raise to 6-12 to speed headless clock; dt capped 0.05*timeScale). Parked police car at (30,166); teleport to (30,y,169) to get enter-vehicle-button. Clicking weapon-slot-pistol directly equips and closes the wheel (weapon-equip-button may not appear). Respawn deducts money (500 -> 300 seen)."
+}

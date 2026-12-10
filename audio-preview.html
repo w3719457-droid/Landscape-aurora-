@@ -1,0 +1,120 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="theme-color" content="#101611" />
+    <title>Aurora Audio Preview</title>
+    <style>
+      :root {
+        color-scheme: dark;
+        font-family: ui-monospace, "SFMono-Regular", Consolas, monospace;
+        background: #101611;
+        color: #edf2e8;
+      }
+      * { box-sizing: border-box; }
+      body {
+        min-height: 100vh;
+        margin: 0;
+        padding: 36px 22px;
+        background: radial-gradient(ellipse at 15% 0%, #273b2c 0, transparent 44%), #101611;
+      }
+      main { width: min(880px, 100%); margin: 0 auto; }
+      header { display: flex; justify-content: space-between; gap: 24px; align-items: end; border-bottom: 1px solid #53644f; padding-bottom: 22px; }
+      .eyebrow { color: #b4d97b; font-size: 11px; font-weight: 700; letter-spacing: 2px; }
+      h1 { margin: 10px 0 0; font-family: Georgia, serif; font-size: clamp(32px, 7vw, 54px); font-weight: 500; }
+      .status { min-height: 38px; max-width: 300px; color: #c9d0c3; font-size: 12px; line-height: 1.5; text-align: right; }
+      section { margin-top: 28px; }
+      h2 { color: #b4d97b; font-size: 11px; letter-spacing: 1.5px; text-transform: uppercase; }
+      .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 9px; }
+      button { min-height: 44px; padding: 10px 12px; border: 1px solid #435343; border-radius: 5px; background: #1a241b; color: #edf2e8; font: inherit; font-size: 12px; text-align: left; cursor: pointer; }
+      button:hover, button:focus-visible { border-color: #b4d97b; background: #253324; outline: none; }
+      button[aria-pressed="true"] { border-color: #e6b960; color: #f2cc83; }
+      .note { color: #aab4a3; font-size: 12px; line-height: 1.6; margin-top: 24px; }
+      @media (max-width: 560px) { body { padding: 24px 16px; } header { display: block; } .status { margin-top: 16px; max-width: none; text-align: left; } }
+    </style>
+  </head>
+  <body>
+    <main>
+      <header>
+        <div>
+          <div class="eyebrow">AURORA / AUDIO CHECK</div>
+          <h1>Sound preview</h1>
+        </div>
+        <div id="status" class="status" role="status" aria-live="polite">Ready. Click a sound to play it.</div>
+      </header>
+      <section>
+        <h2>Effects</h2>
+        <div id="effects" class="grid"></div>
+      </section>
+      <section>
+        <h2>Loops</h2>
+        <div id="loops" class="grid"></div>
+      </section>
+      <p class="note">This preview loads the same WAV files used by the game. If a sound is blocked, check the browser tab's site sound permission and try the button again.</p>
+    </main>
+    <script>
+      const effects = [
+        "shot_pistol", "shot_auto", "shot_heavy", "explosion", "punch", "stab",
+        "swing", "cash", "pickup", "equip", "door", "crash", "step", "launch",
+        "throw", "hurt", "passed", "wasted"
+      ];
+      const loops = ["engine", "music"];
+      const status = document.getElementById("status");
+      const activeLoops = new Map();
+      const label = (name) => name.replaceAll("_", " ").replace(/\\b\\w/g, (letter) => letter.toUpperCase());
+
+      function showPlaybackError(name, error) {
+        const reason = error && error.name ? `${error.name}: ${error.message || "playback failed"}` : "Playback failed";
+        status.textContent = `${label(name)} could not play. ${reason}`;
+      }
+
+      for (const name of effects) {
+        const button = document.createElement("button");
+        button.type = "button";
+        button.textContent = label(name);
+        button.addEventListener("click", () => {
+          const audio = new Audio(`frontend/assets/sounds/${name}.wav`);
+          audio.volume = name === "shot_auto" ? 0.7 : name === "step" ? 0.35 : 0.9;
+          status.textContent = `Playing ${label(name)}...`;
+          audio.addEventListener("ended", () => { status.textContent = `${label(name)} finished.`; }, { once: true });
+          audio.play().catch((error) => showPlaybackError(name, error));
+        });
+        document.getElementById("effects").append(button);
+      }
+
+      for (const name of loops) {
+        const button = document.createElement("button");
+        button.type = "button";
+        button.textContent = `Play ${label(name)}`;
+        button.setAttribute("aria-pressed", "false");
+        button.addEventListener("click", () => {
+          const current = activeLoops.get(name);
+          if (current) {
+            current.pause();
+            current.currentTime = 0;
+            activeLoops.delete(name);
+            button.textContent = `Play ${label(name)}`;
+            button.setAttribute("aria-pressed", "false");
+            status.textContent = `${label(name)} stopped.`;
+            return;
+          }
+          const audio = new Audio(`frontend/assets/sounds/${name}.wav`);
+          audio.loop = true;
+          audio.volume = name === "music" ? 0.25 : 0.6;
+          activeLoops.set(name, audio);
+          status.textContent = `Starting ${label(name)}...`;
+          audio.play().then(() => {
+            button.textContent = `Stop ${label(name)}`;
+            button.setAttribute("aria-pressed", "true");
+            status.textContent = `${label(name)} is playing.`;
+          }).catch((error) => {
+            activeLoops.delete(name);
+            showPlaybackError(name, error);
+          });
+        });
+        document.getElementById("loops").append(button);
+      }
+    </script>
+  </body>
+</html>
