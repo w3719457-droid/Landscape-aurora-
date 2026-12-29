@@ -5,12 +5,12 @@ import Animated, { FadeIn, FadeInDown, FadeOut } from "react-native-reanimated";
 
 import type { HudSnapshot } from "@/src/game/engine";
 import { Line, MISSIONS } from "@/src/game/story";
-import { HALF, LANDMARKS } from "@/src/game/layout";
-import type { MapBuilding } from "@/src/game/world";
+import { WORLD_D, WORLD_W } from "@/src/game/bigIsland";
+import type { MapBuilding } from "@/src/game/bigIsland";
 import { useLandscape } from "@/src/components/Landscape";
 import { makeStyles, useTheme } from "@/src/theme";
 
-import { Blips, MapLayer } from "./Minimap";
+import { Blips, MapLayer, PX, PZ } from "./Minimap";
 
 export function DialogueBox({ lines, title, onDone }: { lines: Line[]; title: string; onDone: () => void }) {
   const styles = useStyles();
@@ -85,24 +85,19 @@ export function FullMap({ hud, buildings, onClose }: { hud: HudSnapshot; buildin
   const styles = useStyles();
   const { colors } = useTheme();
   const { width, height } = useLandscape();
-  const s = Math.min((width - 130) / MAP_W, (height - 30) / MAP_H);
-  const ox = -(HALF - MAP_W / 2) * s;
-  const oz = -(HALF - MAP_H / 2) * s;
-  const P = (v: number) => (v + HALF) * s;
+  const k = Math.min((width - 130) / MAP_W, (height - 30) / MAP_H);
+  const s = (MAP_H * k) / WORLD_D;
+  const ox = (MAP_W * k - WORLD_W * s) / 2;
+  const oz = 0;
   return (
     <Animated.View entering={FadeIn.duration(150)} style={styles.scrimCenter} testID="full-map">
-      <View style={[styles.mapFrame, { width: MAP_W * s, height: MAP_H * s }]}>
+      <View style={[styles.mapFrame, { width: MAP_W * k, height: MAP_H * k }]}>
         <View style={{ position: "absolute", left: ox, top: oz }}>
           <MapLayer s={s} buildings={buildings} />
           <View style={{ position: "absolute", left: 0, top: 0 }}>
             <Blips hud={hud} s={s} size={8} />
           </View>
-          {LANDMARKS.map((l, i) => (
-            <Text key={i} style={[styles.mapLabel, l.big && styles.mapLabelBig, { left: P(l.x) - 50, top: P(l.z) - 6, width: 100, textAlign: "center" }]}>
-              {l.name}
-            </Text>
-          ))}
-          <View style={{ position: "absolute", left: P(hud.px) - 10, top: P(hud.pz) - 10, transform: [{ rotate: `${-hud.camYaw}rad` }] }}>
+          <View style={{ position: "absolute", left: PX(hud.px, s) - 10, top: PZ(hud.pz, s) - 10, transform: [{ rotate: `${-hud.camYaw}rad` }] }}>
             <MaterialDesignIcons name="navigation" size={20} color={colors.warning} />
           </View>
         </View>

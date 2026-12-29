@@ -1,3 +1,4 @@
+import { drawStyle, ROAD_STYLES, SPORT_STYLES } from "./carStyles";
 import * as THREE from "three";
 
 import { Batch } from "./world";
@@ -133,7 +134,7 @@ function addWheel(g: THREE.Group, x: number, y: number, z: number, r: number, w:
   return pivot;
 }
 
-export function createVehicle(kind: VehicleKind, color: string, x: number, y: number, z: number, yaw: number): Vehicle {
+export function createVehicle(kind: VehicleKind, color: string, x: number, y: number, z: number, yaw: number, style?: number): Vehicle {
   const g = new THREE.Group();
   const b = new Batch();
   const gl = new Batch();
@@ -168,26 +169,63 @@ export function createVehicle(kind: VehicleKind, color: string, x: number, y: nu
     B(0, 0.72, -0.62, 0.12, 0.06, 0.04, "#ff2b2b", gl);
     wheels.push(addWheel(g, 0, 0.34, 0.7, 0.34, 0.12), addWheel(g, 0, 0.34, -0.65, 0.34, 0.14));
     seat = new THREE.Vector3(0, 0.25, -0.3);
+  } else if (kind !== "police") {
+    const list = kind === "sport" ? SPORT_STYLES : ROAD_STYLES;
+    drawStyle(
+      style ?? list[Math.floor(Math.random() * list.length)],
+      B,
+      (bx, by, bz, w, h, d, c) => B(bx, by, bz, w, h, d, c, gl),
+      (wx, wy, wz, r, w) => wheels.push(addWheel(g, wx, wy, wz, r, w)),
+    );
   } else {
-    const sport = kind === "sport";
-    const L = sport ? 4.3 : 4.1;
-    const H = sport ? 0.5 : 0.65;
-    B(0, 0.35 + H / 2, 0, 1.9, H, L, color);
-    B(0, 0.35 + H + (sport ? 0.2 : 0.27), sport ? -0.3 : -0.2, 1.6, sport ? 0.4 : 0.55, sport ? 1.8 : 2.2, "#1f2a36");
-    B(0, 0.35 + H + (sport ? 0.42 : 0.56), sport ? -0.3 : -0.2, 1.5, 0.06, sport ? 1.5 : 1.9, color);
-    B(0, 0.3, L / 2 + 0.02, 1.8, 0.2, 0.1, "#2a2a2a");
-    B(0, 0.3, -L / 2 - 0.02, 1.8, 0.2, 0.1, "#2a2a2a");
-    if (sport) {
-      B(0, 1.05, -L / 2 + 0.2, 1.7, 0.06, 0.35, "#1c1c1c");
-      B(0.7, 0.9, -L / 2 + 0.2, 0.08, 0.25, 0.08, "#1c1c1c");
-      B(-0.7, 0.9, -L / 2 + 0.2, 0.08, 0.25, 0.08, "#1c1c1c");
+    const sport = false;
+    const police = kind === "police";
+    const L = sport ? 4.4 : 4.3;
+    const H = sport ? 0.48 : 0.62;
+    const body = police ? "#f4f6f8" : color;
+    const glass = "#16222f";
+    // lower body with a darker skirt, then a tapered cabin
+    B(0, 0.30, 0, 1.92, 0.16, L, "#1a1c20");
+    B(0, 0.38 + H / 2, 0, 1.9, H, L, body);
+    B(0, 0.38 + H + 0.02, L / 2 - 0.9, 1.78, 0.06, 1.4, body); // bonnet
+    B(0, 0.38 + H + 0.02, -L / 2 + 0.7, 1.78, 0.06, 1.1, body); // boot lid
+    const cabZ = sport ? -0.35 : -0.15;
+    B(0, 0.38 + H + 0.26, cabZ, 1.62, sport ? 0.42 : 0.5, sport ? 1.9 : 2.2, glass);
+    B(0, 0.38 + H + (sport ? 0.5 : 0.58), cabZ, 1.54, 0.07, sport ? 1.7 : 2.0, body); // roof
+    for (const s of [-1, 1]) {
+      B(s * 0.84, 0.38 + H + 0.26, cabZ, 0.05, sport ? 0.4 : 0.48, 0.07, body); // door pillars
+      B(s * 0.97, 0.5 + H / 2, cabZ + 0.1, 0.05, 0.06, 0.9, "#2b2e33"); // door handle line
+      B(s * 1.0, 0.58 + H, cabZ + 0.55, 0.14, 0.1, 0.22, body); // wing mirror
     }
-    B(0.65, 0.55, L / 2 + 0.01, 0.35, 0.14, 0.04, "#fff6c2", gl);
-    B(-0.65, 0.55, L / 2 + 0.01, 0.35, 0.14, 0.04, "#fff6c2", gl);
-    B(0.7, 0.6, -L / 2 - 0.01, 0.3, 0.12, 0.04, "#ff2b2b", gl);
-    B(-0.7, 0.6, -L / 2 - 0.01, 0.3, 0.12, 0.04, "#ff2b2b", gl);
-    const wz = L / 2 - 0.75;
-    for (const [wx, zz] of [[0.95, wz], [-0.95, wz], [0.95, -wz], [-0.95, -wz]]) wheels.push(addWheel(g, wx, 0.36, zz, 0.36, 0.28));
+    B(0, 0.32, L / 2 + 0.03, 1.86, 0.2, 0.12, "#25282d"); // front bumper
+    B(0, 0.32, -L / 2 - 0.03, 1.86, 0.2, 0.12, "#25282d"); // rear bumper
+    B(0, 0.5, L / 2 + 0.02, 0.8, 0.22, 0.05, "#0f1114"); // grille
+    if (sport) {
+      B(0, 1.12, -L / 2 + 0.25, 1.75, 0.06, 0.4, "#15171a"); // spoiler
+      B(0.72, 0.95, -L / 2 + 0.25, 0.08, 0.3, 0.08, "#15171a");
+      B(-0.72, 0.95, -L / 2 + 0.25, 0.08, 0.3, 0.08, "#15171a");
+      B(0, 0.38 + H + 0.05, 0.4, 0.5, 0.04, 1.3, "#15171a"); // bonnet stripe
+    }
+    if (police) {
+      B(0, 0.7 + H / 2, 0, 1.92, 0.22, L - 0.6, "#1c3a8a"); // blue side band
+      B(0, 0.38 + H + 0.62, cabZ, 1.3, 0.06, 0.34, "#15171a"); // light bar base
+    }
+    B(0.68, 0.58, L / 2 + 0.01, 0.38, 0.14, 0.04, "#fff6c2", gl);
+    B(-0.68, 0.58, L / 2 + 0.01, 0.38, 0.14, 0.04, "#fff6c2", gl);
+    B(0.72, 0.62, -L / 2 - 0.01, 0.34, 0.12, 0.04, "#ff2b2b", gl);
+    B(-0.72, 0.62, -L / 2 - 0.01, 0.34, 0.12, 0.04, "#ff2b2b", gl);
+    const wz = L / 2 - 0.8;
+    for (const [wx, zz] of [[0.96, wz], [-0.96, wz], [0.96, -wz], [-0.96, -wz]]) wheels.push(addWheel(g, wx, 0.37, zz, 0.37, 0.3));
+    if (police) {
+      const mk = (c: string, x: number) => {
+        const m = new THREE.Mesh(box, new THREE.MeshBasicMaterial({ color: c }));
+        m.scale.set(0.55, 0.14, 0.3);
+        m.position.set(x, 0.38 + H + 0.72, cabZ);
+        g.add(m);
+        return m;
+      };
+      siren = { red: mk("#ff2b2b", -0.32), blue: mk("#2b6bff", 0.32) };
+    }
   }
   if (b.p.length) g.add(b.mesh(lit));
   if (gl.p.length) g.add(gl.mesh(glow));

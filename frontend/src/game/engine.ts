@@ -6,7 +6,9 @@ import { Line, MISSIONS } from "./story";
 import { createVehicle, CAR_COLORS, Vehicle, VehicleKind } from "./vehicles";
 import { createWeaponModel, createWeaponPickup } from "./weaponModels";
 import { Ammo, defaultAmmo, isGun, START_OWNED, WeaponId, WEAPONS } from "./weapons";
-import { buildWorld, clamp, heightAt, isWater, mulberry32, PLACES, Rect, WorldBuild, zoneName } from "./world";
+import { buildWorld, clamp, heightAt, isWater, mulberry32, PLACES, Rect, WorldBuild, zoneName } from "./bigIsland";
+import { setupGraphics } from "./graphics";
+import { loadFlash } from "./flash";
 
 export type SaveData = {
   money: number;
@@ -160,6 +162,7 @@ function angleLerp(a: number, b: number, t: number) {
 export class Game {
   gl: any;
   renderer: THREE.WebGLRenderer;
+  gfx?: (dt: number, player: THREE.Vector3, speed: number) => void;
   scene = new THREE.Scene();
   camera: THREE.PerspectiveCamera;
   world: WorldBuild;
@@ -225,6 +228,7 @@ export class Game {
   fx: Fx[] = [];
   tracers: Tracer[] = [];
   flash: THREE.Mesh;
+  splashT = 0;
   marker: THREE.Group;
   markerTarget: { x: number; z: number } | null = null;
 
@@ -276,12 +280,15 @@ export class Game {
     this.camera = new THREE.PerspectiveCamera(62, w / h, 0.1, 1600);
     this.scene.background = new THREE.Color("#c9d6df");
     this.scene.fog = new THREE.Fog("#c9d6df", 140, 820);
-    this.scene.add(new THREE.HemisphereLight("#e8f0ff", "#5a6a48", 1.6));
+    const hemi = new THREE.HemisphereLight("#e8f0ff", "#5a6a48", 1.6);
+    this.scene.add(hemi);
     const sun = new THREE.DirectionalLight("#fff3dd", 2.0);
     sun.position.set(120, 200, 80);
     this.scene.add(sun);
+    try { this.gfx = setupGraphics(this.renderer, this.scene, sun, hemi); } catch (e) { this.gfx = undefined; }
 
     this.world = buildWorld(this.scene);
+    this.world.update(0, 0);
     this.colliders = this.world.colliders;
 
     this.player = createHumanoid(KESHAV);
@@ -289,9 +296,10 @@ export class Game {
 
     // effects pools
     this.flash = new THREE.Mesh(
-      new THREE.SphereGeometry(0.12, 6, 4),
-      new THREE.MeshBasicMaterial({ color: "#ffd27a" }),
+      new THREE.PlaneGeometry(0.5, 0.5),
+      new THREE.MeshBasicMaterial({ color: "#ffffff", transparent: true, depthWrite: false, side: THREE.DoubleSide }),
     );
+    loadFlash(this.flash.material as THREE.MeshBasicMaterial);
     this.flash.position.set(0, 0.03, 0.4);
     this.flash.visible = false;
     this.player.gun.add(this.flash);
@@ -343,6 +351,13 @@ export class Game {
 
   // ---------------- setup helpers ----------------
   spawnVehicles() {
+    // showroom: one of each body style parked beside the start point
+    for (let i = 0; i < 9; i++) {
+      const vz = -8 - i * 7;
+      const v = createVehicle([0, 2, 5].includes(i) ? "sport" : "car", "#c0392b", 11, heightAt(11, vz), vz, 0, i);
+      this.scene.add(v.mesh);
+      this.vehicles.push(v);
+    }
     const add = (k: VehicleKind, x: number, z: number, yaw: number) => {
       const v = createVehicle(k, CAR_COLORS[Math.floor(this.rand() * CAR_COLORS.length)], x, heightAt(x, z), z, yaw);
       this.scene.add(v.mesh);
@@ -882,7 +897,13 @@ export class Game {
   moveEntity(p: THREE.Vector3, dx: number, dz: number, r: number) {
     const nx = p.x + dx;
     const nz = p.z + dz;
-    if (isWater(nx, nz)) return;
+    if (isWater(nx, nz)) {
+      if (p === this.pos && this.splashT <= 0) {
+        this.splashT = 1.2;
+        this.onEvent({ type: "sfx", id: "splash_" + Math.floor(Math.random() * 3) });
+      }
+      return;
+    }
     p.x = nx;
     p.z = nz;
     this.resolve(p, r);
@@ -1200,6 +1221,7 @@ export class Game {
   }
 
   updateCamera(dt: number) {
+    this.world.update(this.pos.x, this.pos.z);
     const drv = this.driving;
     const aiming = isGun(this.weapon) && !drv;
     const scope = this.weapon.id === "sniper" && aiming;
@@ -1461,6 +1483,8 @@ export class Game {
       this.hudT = 0;
       this.emitHud();
     }
+    this.splashT = Math.max(0, this.splashT - dtReal);
+    try { this.gfx?.(Math.min(0.05, dtReal), this.pos, this.driving ? (this.driving as any).speed ?? 0 : 0); } catch (e) { this.gfx = undefined; }
     this.world.sky.position.copy(this.camera.position);
     this.visT -= dtReal;
     if (this.visT <= 0) {

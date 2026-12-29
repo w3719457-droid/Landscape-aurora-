@@ -20,8 +20,9 @@ const FILES: Record<string, number> = {
 
 // User-provided vehicle models (textures baked into vertex colours by scripts/bake_glb.py).
 // Add more police / civilian vehicle types here later.
-const VEHICLE_FILES: { kind: VehicleKind; file: number }[] = [{ kind: "police", file: require("../../assets/models/police_car.db") }];
-const CAR_PACKS: number[] = [require("../../assets/models/city_cars.db")];
+// Vehicles are built in code (src/game/vehicles.ts), so no third-party car models are loaded.
+const VEHICLE_FILES: { kind: VehicleKind; file: number }[] = [];
+const CAR_PACKS: number[] = [];
 
 async function readGlb(mod: number) {
   const asset = Asset.fromModule(mod);

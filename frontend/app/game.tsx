@@ -17,7 +17,8 @@ import { loadRigs } from "@/src/game/models";
 import { clearSave, loadSave, writeSave } from "@/src/game/save";
 import { sound } from "@/src/game/sound";
 import { Line } from "@/src/game/story";
-import { heightAt, PLACES } from "@/src/game/world";
+import { heightAt, PLACES } from "@/src/game/bigIsland";
+import { raining } from "@/src/game/graphics";
 import { makeStyles, useTheme } from "@/src/theme";
 
 type Modal = "wheel" | "pause" | "map" | "journal" | null;
@@ -111,6 +112,7 @@ export default function GameScreen() {
       setHud(h);
       sound.setEngine(!!h.driving && !g.paused, Math.min(1, h.kmh / 120));
       sound.setSiren(g.paused ? 999 : h.sirenNear);
+      sound.setRain(raining && !g.paused);
     });
     gameRef.current = g;
     if (__DEV__) (globalThis as any).__game = g;

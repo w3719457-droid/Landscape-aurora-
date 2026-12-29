@@ -19,7 +19,12 @@ const SOURCES = {
   hurt: require("../../assets/sounds/hurt.wav"),
   passed: require("../../assets/sounds/passed.wav"),
   wasted: require("../../assets/sounds/wasted.wav"),
+  splash_0: require("../../assets/sounds/splash_0.wav"),
+  splash_1: require("../../assets/sounds/splash_1.wav"),
+  splash_2: require("../../assets/sounds/splash_2.wav"),
+  bubble: require("../../assets/sounds/bubble.wav"),
 };
+const RAIN = require("../../assets/sounds/rain.wav");
 const ENGINE = require("../../assets/sounds/engine.wav");
 const MUSIC = require("../../assets/sounds/music.wav");
 const SIREN = require("../../assets/sounds/siren.wav");
@@ -34,6 +39,7 @@ class SoundManager {
   engine: AudioPlayer | null = null;
   music: AudioPlayer | null = null;
   siren: AudioPlayer | null = null;
+  rain: AudioPlayer | null = null;
   enabled = true;
   musicOn = true;
   ready = false;
@@ -52,6 +58,9 @@ class SoundManager {
       this.siren = createAudioPlayer(SIREN);
       this.siren.loop = true;
       this.siren.volume = 0;
+      this.rain = createAudioPlayer(RAIN);
+      this.rain.loop = true;
+      this.rain.volume = 0;
     } catch {
       this.engine = null;
       this.music = null;
@@ -110,6 +119,23 @@ class SoundManager {
     }
   }
 
+  setRain(on: boolean) {
+    const r = this.rain;
+    if (!r) return;
+    try {
+      if (on && this.enabled) {
+        if (!r.playing) r.play();
+        r.volume = 0.35;
+      } else if (r.playing) r.pause();
+    } catch {
+      // ignore
+    }
+  }
+
+  splash() {
+    this.play("splash_" + Math.floor(Math.random() * 3));
+  }
+
   startMusic() {
     if (this.music && this.musicOn && this.enabled && !this.music.playing) this.music.play();
   }
@@ -119,6 +145,7 @@ class SoundManager {
       this.engine?.pause();
       this.music?.pause();
       this.siren?.pause();
+      this.rain?.pause();
     } catch {
       // ignore
     }
